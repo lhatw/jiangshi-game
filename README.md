@@ -21,18 +21,20 @@ npm start
 
 ## Windows 一键启动版
 
-Release 提供 `JiangshiGame-v0.1.1-win-x64.exe`，不需要另外安装 Node.js。
+Release 提供 `JiangshiGame-v0.1.2-win-x64.exe`，不需要另外安装 Node.js。
 
 双击后会：
 
-1. 把内置的 Node 运行时和游戏文件释放到 `%LOCALAPPDATA%\JiangshiGame`；存档默认在 `%LOCALAPPDATA%\JiangshiGame\data`。
-2. 检查默认端口 `8787`；如果被占用，会结束占用该端口的进程后重新启动。
+1. 把内置的 Node 运行时和游戏文件释放到 exe 同目录的 `JiangshiGameData`；如果该目录不可写，再回退到 `%LOCALAPPDATA%\JiangshiGame`。存档默认在运行目录下的 `data/`。
+2. 检查默认端口 `8787`；如果被占用，会反复扫描并结束占用该端口的进程后重新启动。
 3. 服务就绪后自动打开默认浏览器。
 4. 保持一个控制台窗口显示服务日志；关闭窗口或按 `Ctrl+C` 即停止服务。
 
 首次运行可能出现 Windows SmartScreen 提示（程序未签名），选择「更多信息 → 仍要运行」。
 
-可选环境变量：`JIANGSHI_PORT` 修改端口；`JIANGSHI_DATA_DIR` 指定存档目录；`JIANGSHI_HOME` 指定运行文件目录；启动参数 `--no-browser` 可跳过自动打开浏览器。若用户目录不可写，会自动改用程序所在目录的 `JiangshiGameData/`。
+如果默认浏览器是 Edge，且 Edge 正在以管理员权限运行，启动器会自动改用独立的 Edge 窗口打开游戏，避免 Edge 的提权实例提示。
+
+可选环境变量：`JIANGSHI_PORT` 修改端口；`JIANGSHI_DATA_DIR` 指定存档目录；`JIANGSHI_HOME` 指定运行文件目录；启动参数 `--no-browser` 可跳过自动打开浏览器。
 
 从源码构建：
 

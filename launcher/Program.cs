@@ -6,8 +6,10 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace JiangshiLauncher
 {
@@ -17,6 +19,21 @@ namespace JiangshiLauncher
         private const string AppResource = "app.zip";
         private const string NodeResource = "node.exe";
         private const string LicenseResource = "LICENSE.node.txt";
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const uint TokenQuery = 0x0008;
+        private const int TokenElevation = 20;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, int tokenInformationLength, out int returnLength);
 
         private static int Main(string[] args)
         {
@@ -106,7 +123,7 @@ namespace JiangshiLauncher
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                    OpenBrowser(url, appRoot);
                     Console.WriteLine("已自动打开浏览器。");
                 }
                 catch (Exception ex)
@@ -130,6 +147,22 @@ namespace JiangshiLauncher
             string configured = Environment.GetEnvironmentVariable("JIANGSHI_HOME");
             if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
 
+            string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            if (string.IsNullOrEmpty(exeDir)) exeDir = AppDomain.CurrentDomain.BaseDirectory;
+            string portable = Path.Combine(exeDir, "JiangshiGameData");
+            try
+            {
+                Directory.CreateDirectory(portable);
+                return portable;
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+
+            Console.WriteLine("程序目录不可写，改用用户目录保存运行文件。");
             string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JiangshiGame");
             try
             {
@@ -138,16 +171,12 @@ namespace JiangshiLauncher
             }
             catch (UnauthorizedAccessException)
             {
-                Console.WriteLine("无法写入用户目录，改用程序目录保存运行文件。");
             }
             catch (IOException)
             {
-                Console.WriteLine("无法写入用户目录，改用程序目录保存运行文件。");
             }
 
-            string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-            if (string.IsNullOrEmpty(exeDir)) exeDir = AppDomain.CurrentDomain.BaseDirectory;
-            return Path.Combine(exeDir, "JiangshiGameData");
+            throw new IOException("无法创建运行文件目录。可设置 JIANGSHI_HOME 指向可写目录。");
         }
 
         private static int Fail()
@@ -162,34 +191,153 @@ namespace JiangshiLauncher
 
         private static bool EnsurePortFree(int port)
         {
-            List<int> pids = FindListeningPids(port);
-            if (pids.Count > 0)
+            bool announced = false;
+            for (int attempt = 0; attempt < 6; attempt++)
             {
-                Console.WriteLine("端口 " + port + " 已被占用，正在结束占用进程...");
-                foreach (int pid in pids)
+                List<int> pids = FindListeningPids(port);
+                if (pids.Count > 0)
                 {
-                    try
+                    if (!announced)
                     {
-                        Process process = Process.GetProcessById(pid);
-                        Console.WriteLine("结束进程 " + pid + " (" + process.ProcessName + ")");
-                        process.Kill();
-                        process.WaitForExit(3000);
+                        Console.WriteLine("端口 " + port + " 已被占用，正在结束占用进程...");
+                        announced = true;
                     }
-                    catch (Exception ex)
+                    foreach (int pid in pids)
                     {
-                        Console.WriteLine("无法结束进程 " + pid + "：" + ex.Message);
+                        try
+                        {
+                            Process process = Process.GetProcessById(pid);
+                            Console.WriteLine("结束进程 " + pid + " (" + process.ProcessName + ")");
+                            process.Kill();
+                            process.WaitForExit(2000);
+                        }
+                        catch (ArgumentException)
+                        {
+                            // The process already exited; rescan on the next pass.
+                        }
+                        catch (InvalidOperationException)
+                        {
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine("结束进程 " + pid + " 失败：" + ex.Message);
+                        }
                     }
                 }
-            }
 
-            for (int i = 0; i < 50; i++)
-            {
-                if (IsPortFree(port)) return true;
-                Thread.Sleep(100);
+                for (int i = 0; i < 10; i++)
+                {
+                    if (IsPortFree(port)) return true;
+                    Thread.Sleep(150);
+                }
             }
 
             Console.WriteLine("错误：端口 " + port + " 仍被占用，无法启动。");
             return false;
+        }
+
+        private static void OpenBrowser(string url, string appRoot)
+        {
+            if (!IsCurrentProcessElevated() && IsEdgeDefault() && HasElevatedEdge())
+            {
+                string edge = FindEdgeExecutable();
+                if (!string.IsNullOrEmpty(edge))
+                {
+                    string profile = Path.Combine(appRoot, "edge-profile");
+                    string arguments = "--user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check --app=\"" + url + "\"";
+                    Process.Start(new ProcessStartInfo(edge, arguments) { UseShellExecute = false });
+                    Console.WriteLine("检测到 Edge 正在以管理员权限运行，已改用独立窗口打开游戏。");
+                    return;
+                }
+            }
+
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+
+        private static bool IsEdgeDefault()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice"))
+                {
+                    if (key == null) return false;
+                    string progId = key.GetValue("ProgId") as string;
+                    return !string.IsNullOrEmpty(progId) && progId.IndexOf("Edge", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool HasElevatedEdge()
+        {
+            Process[] processes = Process.GetProcessesByName("msedge");
+            try
+            {
+                foreach (Process process in processes)
+                {
+                    try
+                    {
+                        if (IsProcessElevated(process.Id)) return true;
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                foreach (Process process in processes)
+                {
+                    try { process.Dispose(); } catch { }
+                }
+            }
+            return false;
+        }
+
+        private static string FindEdgeExecutable()
+        {
+            string[] candidates = new string[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge\Application\msedge.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Edge\Application\msedge.exe")
+            };
+            foreach (string candidate in candidates)
+            {
+                if (File.Exists(candidate)) return candidate;
+            }
+            return null;
+        }
+
+        private static bool IsCurrentProcessElevated()
+        {
+            return IsProcessElevated(Process.GetCurrentProcess().Id);
+        }
+
+        private static bool IsProcessElevated(int processId)
+        {
+            IntPtr processHandle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+            if (processHandle == IntPtr.Zero) return false;
+            IntPtr tokenHandle = IntPtr.Zero;
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                if (!OpenProcessToken(processHandle, TokenQuery, out tokenHandle)) return false;
+                int size = Marshal.SizeOf(typeof(int));
+                buffer = Marshal.AllocHGlobal(size);
+                int returnedLength;
+                if (!GetTokenInformation(tokenHandle, TokenElevation, buffer, size, out returnedLength)) return false;
+                return Marshal.ReadInt32(buffer) != 0;
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+                if (tokenHandle != IntPtr.Zero) CloseHandle(tokenHandle);
+                CloseHandle(processHandle);
+            }
         }
 
         private static bool IsPortFree(int port)
