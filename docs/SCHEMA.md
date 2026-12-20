@@ -188,7 +188,9 @@ stateBefore, npcStateBefore, afterFingerprint
 
 `files` 中的 `data` 是 base64；只允许 `meta.json`、`world.sqlite`、`npcs/<id>.sqlite|md` 和 `stories/<id>.md`。导入接口 `POST /api/saves/import` 会校验路径与文件结构，创建新的 save id，清空父分支关系并命名为「原名（导入）」，不会覆盖现有存档。导入不会包含全局角色覆盖或 `chat-undo.json`。
 
-API：`POST /api/chat/recall`、`GET /api/saves/export`、`POST /api/saves/import`。
+删除接口为 `POST /api/saves/delete`（body: `{ saveId }`）；删除前必须经前端确认警告，后端同时删除存档目录与对应 checkpoint 目录。删除当前存档时，服务端会自动载入剩余存档中最近更新的一个；没有剩余存档则回到无存档状态。
+
+API：`POST /api/chat/recall`、`GET /api/saves/export`、`POST /api/saves/import`、`POST /api/saves/delete`。
 
 ## 关键约束
 

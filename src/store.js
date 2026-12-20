@@ -128,6 +128,10 @@ function newSaveId() {
   return `save-${stamp}-${crypto.randomBytes(2).toString('hex')}`;
 }
 
+function validSaveId(saveId) {
+  return /^save-[A-Za-z0-9_-]+$/.test(String(saveId || ''));
+}
+
 function saveEntryPath(value) {
   const rel = String(value || '').replace(/\\/g, '/');
   if (!rel || rel.startsWith('/') || rel.split('/').includes('..')) return null;
@@ -179,6 +183,10 @@ export class SaveStore {
     return path.join(SAVES_DIR, saveId);
   }
 
+  static isValidSaveId(saveId) {
+    return validSaveId(saveId);
+  }
+
   static getActiveId() {
     const active = readJson(ACTIVE_FILE, null);
     if (!active?.saveId) return null;
@@ -189,6 +197,10 @@ export class SaveStore {
   static setActiveId(saveId) {
     ensureDir(DATA_ROOT);
     writeJson(ACTIVE_FILE, { saveId, updatedAt: nowIso() });
+  }
+
+  static clearActiveId() {
+    fs.rmSync(ACTIVE_FILE, { force: true });
   }
 
   static getGlobalNpcOverrides() {
@@ -380,6 +392,16 @@ export class SaveStore {
     writeJson(path.join(dest, 'meta.json'), meta);
     SaveStore.setActiveId(id);
     return id;
+  }
+
+  static deleteSave(saveId) {
+    const id = String(saveId || '');
+    if (!validSaveId(id)) throw new Error('存档 ID 非法。');
+    const dir = path.join(SAVES_DIR, id);
+    if (!fs.existsSync(path.join(dir, 'meta.json'))) throw new Error(`存档不存在：${id}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(CHECKPOINTS_DIR, id), { recursive: true, force: true });
+    return { id };
   }
 
   static restoreCheckpoint(saveId, label) {

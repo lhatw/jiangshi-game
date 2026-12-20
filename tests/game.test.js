@@ -572,3 +572,20 @@ test('chat recall is refused after another action and save import creates a new 
     SaveStore.setActiveId(store.id);
   }
 });
+
+test('deleting a save removes its files and checkpoints', () => {
+  const { store } = createGame('wensheng');
+  const saveId = store.id;
+  try {
+    store.checkpoint('before-delete');
+    assert.ok(fs.existsSync(SaveStore.getSaveDir(saveId)));
+    closeQuietly(store);
+    SaveStore.deleteSave(saveId);
+    assert.equal(fs.existsSync(SaveStore.getSaveDir(saveId)), false);
+    assert.equal(fs.existsSync(path.join(tempRoot, 'checkpoints', saveId)), false);
+    assert.ok(!SaveStore.listSaves().some((save) => save.id === saveId));
+    assert.throws(() => SaveStore.deleteSave('../escape'), /存档 ID 非法/);
+  } finally {
+    closeQuietly(store);
+  }
+});

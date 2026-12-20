@@ -138,7 +138,10 @@ async function handleApi(req, res, url) {
 
   if (method === 'GET' && pathname === '/api/saves/export') {
     const saveId = String(url.searchParams.get('saveId') || '');
-    if (!saveId || !fs.existsSync(path.join(SaveStore.getSaveDir(saveId), 'meta.json'))) {
+    if (
+      !SaveStore.isValidSaveId(saveId) ||
+      !fs.existsSync(path.join(SaveStore.getSaveDir(saveId), 'meta.json'))
+    ) {
       throw new GameError('存档不存在。', 404);
     }
     const wasActive = SaveStore.getActiveId() === saveId;
@@ -184,7 +187,7 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const e = requireEngine();
     e.travel({ locationId: body.locationId });
-    return json(res, 200, e.getGameState());
+    return json(res, 200, { state: e.getGameState() });
   }
 
   if (method === 'POST' && pathname === '/api/chat') {
@@ -336,8 +339,9 @@ async function handleApi(req, res, url) {
     const currentId = current.store.id;
     const sourceId = String(body.saveId || currentId);
     if (
-      sourceId !== currentId &&
-      !fs.existsSync(path.join(SaveStore.getSaveDir(sourceId), 'meta.json'))
+      !SaveStore.isValidSaveId(sourceId) ||
+      (sourceId !== currentId &&
+        !fs.existsSync(path.join(SaveStore.getSaveDir(sourceId), 'meta.json')))
     ) {
       throw new GameError('要分支的存档不存在。', 404);
     }
@@ -351,11 +355,35 @@ async function handleApi(req, res, url) {
   if (method === 'POST' && pathname === '/api/saves/load') {
     const body = await readBody(req);
     const saveId = String(body.saveId || '');
-    if (!saveId || !fs.existsSync(path.join(SaveStore.getSaveDir(saveId), 'meta.json'))) {
+    if (
+      !SaveStore.isValidSaveId(saveId) ||
+      !fs.existsSync(path.join(SaveStore.getSaveDir(saveId), 'meta.json'))
+    ) {
       throw new GameError('存档不存在。', 404);
     }
     loadRuntime(saveId);
     return json(res, 200, engine.getGameState());
+  }
+
+  if (method === 'POST' && pathname === '/api/saves/delete') {
+    const body = await readBody(req);
+    const saveId = String(body.saveId || '');
+    if (
+      !SaveStore.isValidSaveId(saveId) ||
+      !fs.existsSync(path.join(SaveStore.getSaveDir(saveId), 'meta.json'))
+    ) {
+      throw new GameError('存档不存在。', 404);
+    }
+    const wasActive = SaveStore.getActiveId() === saveId;
+    if (wasActive) closeRuntime();
+    SaveStore.deleteSave(saveId);
+    if (wasActive) {
+      const next = SaveStore.listSaves()[0];
+      if (next) loadRuntime(next.id);
+      else SaveStore.clearActiveId();
+    }
+    if (engine) return json(res, 200, engine.getGameState());
+    return json(res, 200, { hasSave: false, saves: SaveStore.listSaves() });
   }
 
   if (method === 'POST' && pathname === '/api/saves/checkpoint') {

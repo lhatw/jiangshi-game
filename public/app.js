@@ -626,9 +626,10 @@ async function doTravel(locationId) {
   busy = true;
   try {
     const data = await api('/api/travel', { method: 'POST', body: { locationId } });
-    setGameState(data.state);
+    const state = data.state || data;
+    setGameState(state);
     autoSelectPresent();
-    toast(`你来到${data.state.currentLocation?.name || '新的地点'}。`);
+    toast(`你来到${state.currentLocation?.name || '新的地点'}。`);
   } catch (error) {
     toast(`移动失败：${error.message}`);
   } finally {
@@ -972,6 +973,9 @@ function renderSavesModal() {
   host.querySelectorAll('[data-export-save]').forEach((button) => {
     button.addEventListener('click', () => exportSave(button.dataset.exportSave));
   });
+  host.querySelectorAll('[data-delete-save]').forEach((button) => {
+    button.addEventListener('click', () => deleteSave(button.dataset.deleteSave));
+  });
   const importButton = host.querySelector('#save-import-btn');
   const importInput = host.querySelector('#save-import-file');
   importButton?.addEventListener('click', () => importInput?.click());
@@ -997,6 +1001,7 @@ function saveCard(save) {
         ${active ? '' : `<button class="ghost-btn" data-load-save="${escapeHtml(save.id)}">载入</button>`}
         <button class="ghost-btn" data-branch-save="${escapeHtml(save.id)}">以此创建分支</button>
         <button class="ghost-btn" data-export-save="${escapeHtml(save.id)}">导出</button>
+        <button class="danger-btn" data-delete-save="${escapeHtml(save.id)}">删除</button>
       </div>
     </div>
   `;
@@ -1049,6 +1054,28 @@ async function importSaveFile(file) {
   } finally {
     busy = false;
     if (game) render();
+  }
+}
+
+async function deleteSave(saveId) {
+  if (busy) return;
+  const save = savesData?.saves?.find((item) => item.id === saveId);
+  const label = save?.name || saveId;
+  const warning = `确定删除存档「${label}」吗？\n\n这会永久删除该存档及其所有时间点（checkpoint），无法恢复。`;
+  if (!window.confirm(warning)) return;
+  busy = true;
+  try {
+    const data = await api('/api/saves/delete', { method: 'POST', body: { saveId } });
+    setGameState(data);
+    autoSelectPresent();
+    savesData = await api('/api/saves');
+    renderSavesModal();
+    render();
+    toast('存档已删除。');
+  } catch (error) {
+    toast(`删除失败：${error.message}`);
+  } finally {
+    busy = false;
   }
 }
 
