@@ -21,7 +21,7 @@ npm start
 
 ## Windows 一键启动版
 
-Release 提供 `JiangshiGame-v0.1.3-win-x64.exe`，不需要另外安装 Node.js。
+Release 提供 `JiangshiGame-v0.1.4-win-x64.exe`，不需要另外安装 Node.js。
 
 双击后会：
 
