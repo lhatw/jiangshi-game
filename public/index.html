@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#F7F1EE" />
+    <title>江市 · 江畔慈善夜</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">江</div>
+          <div>
+            <h1>江市</h1>
+            <p>江畔慈善夜 · 开放世界文字游戏</p>
+          </div>
+        </div>
+        <div class="topbar-status" id="topbar-status"></div>
+        <div class="topbar-actions">
+          <button class="ghost-btn" id="btn-new">新游戏</button>
+          <button class="ghost-btn" id="btn-saves">存档</button>
+          <button class="ghost-btn" id="btn-memory">记忆</button>
+          <button class="ghost-btn" id="btn-characters">角色设定</button>
+          <button class="ghost-btn" id="btn-debug">日志</button>
+          <button class="ghost-btn" id="btn-settings">AI 设置</button>
+          <button class="gold-btn hidden" id="btn-freeplay">自由续写</button>
+        </div>
+      </header>
+
+      <main class="layout">
+        <aside class="panel sidebar">
+          <div id="character-list"></div>
+        </aside>
+
+        <section class="center">
+          <div id="location-panel"></div>
+          <div class="chat-panel">
+            <div class="chat-head" id="chat-head"></div>
+            <div class="chat-messages" id="messages"></div>
+            <div class="composer" id="composer">
+              <div class="gift-row" id="gift-row"></div>
+              <div class="input-row">
+                <textarea id="chat-input" rows="2" placeholder="选择一位在场的角色开始对话…"></textarea>
+                <button class="gold-btn" id="send-btn">发送</button>
+              </div>
+              <div class="composer-hint" id="composer-hint"></div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel right">
+          <div id="time-panel"></div>
+          <div id="story-panel"></div>
+          <div id="travel-panel"></div>
+        </aside>
+      </main>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-new">
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <h2>开始新的江市故事</h2>
+          <button class="icon-btn" data-close="modal-new">×</button>
+        </div>
+        <div class="modal-body" id="new-game-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-saves">
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <h2>存档与分支</h2>
+          <button class="icon-btn" data-close="modal-saves">×</button>
+        </div>
+        <div class="modal-body" id="saves-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-memory">
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <h2>记忆档案</h2>
+          <button class="icon-btn" data-close="modal-memory">×</button>
+        </div>
+        <div class="modal-body" id="memory-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-settings">
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <h2>AI 模型设置</h2>
+          <button class="icon-btn" data-close="modal-settings">×</button>
+        </div>
+        <div class="modal-body" id="settings-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-debug">
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <h2>世界日志与检索调试</h2>
+          <button class="icon-btn" data-close="modal-debug">×</button>
+        </div>
+        <div class="modal-body" id="debug-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-characters">
+      <div class="modal-card character-modal">
+        <div class="modal-head">
+          <h2>角色设定 · 可视化编辑</h2>
+          <button class="icon-btn" data-close="modal-characters">×</button>
+        </div>
+        <div class="modal-body" id="characters-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-character-scope">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>选择保存范围</h2>
+          <button class="icon-btn" data-close="modal-character-scope">×</button>
+        </div>
+        <div class="modal-body" id="character-scope-body"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-endturn">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>结束行动并推进时间</h2>
+          <button class="icon-btn" data-close="modal-endturn">×</button>
+        </div>
+        <div class="modal-body" id="endturn-body"></div>
+      </div>
+    </div>
+
+    <div class="toast-wrap" id="toast-wrap"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

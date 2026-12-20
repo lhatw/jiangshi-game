@@ -1,0 +1,16 @@
+{
+  "name": "jiangshi-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "江市 · 开放世界 AI 文字情感游戏",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node tests/game.test.js",
+    "validate": "node scripts/validate-content.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -1,0 +1,14 @@
+game_data/
+.simdata/
+node_modules/
+*.log
+.DS_Store
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.db
+*.pem
+*.key
+secrets.json
+npc-overrides.json
