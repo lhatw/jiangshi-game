@@ -6,7 +6,6 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32;
@@ -19,21 +18,6 @@ namespace JiangshiLauncher
         private const string AppResource = "app.zip";
         private const string NodeResource = "node.exe";
         private const string LicenseResource = "LICENSE.node.txt";
-        private const uint ProcessQueryLimitedInformation = 0x1000;
-        private const uint TokenQuery = 0x0008;
-        private const int TokenElevation = 20;
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr handle);
-
-        [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-
-        [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, int tokenInformationLength, out int returnLength);
 
         private static int Main(string[] args)
         {
@@ -238,15 +222,26 @@ namespace JiangshiLauncher
 
         private static void OpenBrowser(string url, string appRoot)
         {
-            if (!IsCurrentProcessElevated() && IsEdgeDefault() && HasElevatedEdge())
+            if (IsEdgeDefault())
             {
                 string edge = FindEdgeExecutable();
                 if (!string.IsNullOrEmpty(edge))
                 {
-                    string profile = Path.Combine(appRoot, "edge-profile");
-                    string arguments = "--user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check --app=\"" + url + "\"";
-                    Process.Start(new ProcessStartInfo(edge, arguments) { UseShellExecute = false });
-                    Console.WriteLine("检测到 Edge 正在以管理员权限运行，已改用独立窗口打开游戏。");
+                    Process[] existing = Process.GetProcessesByName("msedge");
+                    bool hasExisting = existing.Length > 0;
+                    foreach (Process process in existing)
+                    {
+                        try { process.Dispose(); } catch { }
+                    }
+                    if (hasExisting)
+                    {
+                        string profile = Path.Combine(appRoot, "edge-profile");
+                        string arguments = "--user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check --app=\"" + url + "\"";
+                        Process.Start(new ProcessStartInfo(edge, arguments) { UseShellExecute = false });
+                        Console.WriteLine("检测到已有 Edge 实例，已使用独立窗口打开游戏。");
+                        return;
+                    }
+                    Process.Start(new ProcessStartInfo(edge, "\"" + url + "\"") { UseShellExecute = false });
                     return;
                 }
             }
@@ -271,32 +266,6 @@ namespace JiangshiLauncher
             }
         }
 
-        private static bool HasElevatedEdge()
-        {
-            Process[] processes = Process.GetProcessesByName("msedge");
-            try
-            {
-                foreach (Process process in processes)
-                {
-                    try
-                    {
-                        if (IsProcessElevated(process.Id)) return true;
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-            finally
-            {
-                foreach (Process process in processes)
-                {
-                    try { process.Dispose(); } catch { }
-                }
-            }
-            return false;
-        }
-
         private static string FindEdgeExecutable()
         {
             string[] candidates = new string[]
@@ -310,34 +279,6 @@ namespace JiangshiLauncher
                 if (File.Exists(candidate)) return candidate;
             }
             return null;
-        }
-
-        private static bool IsCurrentProcessElevated()
-        {
-            return IsProcessElevated(Process.GetCurrentProcess().Id);
-        }
-
-        private static bool IsProcessElevated(int processId)
-        {
-            IntPtr processHandle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
-            if (processHandle == IntPtr.Zero) return false;
-            IntPtr tokenHandle = IntPtr.Zero;
-            IntPtr buffer = IntPtr.Zero;
-            try
-            {
-                if (!OpenProcessToken(processHandle, TokenQuery, out tokenHandle)) return false;
-                int size = Marshal.SizeOf(typeof(int));
-                buffer = Marshal.AllocHGlobal(size);
-                int returnedLength;
-                if (!GetTokenInformation(tokenHandle, TokenElevation, buffer, size, out returnedLength)) return false;
-                return Marshal.ReadInt32(buffer) != 0;
-            }
-            finally
-            {
-                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
-                if (tokenHandle != IntPtr.Zero) CloseHandle(tokenHandle);
-                CloseHandle(processHandle);
-            }
         }
 
         private static bool IsPortFree(int port)

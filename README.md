@@ -21,7 +21,7 @@ npm start
 
 ## Windows 一键启动版
 
-Release 提供 `JiangshiGame-v0.1.2-win-x64.exe`，不需要另外安装 Node.js。
+Release 提供 `JiangshiGame-v0.1.3-win-x64.exe`，不需要另外安装 Node.js。
 
 双击后会：
 
@@ -32,7 +32,7 @@ Release 提供 `JiangshiGame-v0.1.2-win-x64.exe`，不需要另外安装 Node.js
 
 首次运行可能出现 Windows SmartScreen 提示（程序未签名），选择「更多信息 → 仍要运行」。
 
-如果默认浏览器是 Edge，且 Edge 正在以管理员权限运行，启动器会自动改用独立的 Edge 窗口打开游戏，避免 Edge 的提权实例提示。
+如果默认浏览器是 Edge，且已有 Edge 实例在运行，启动器会直接使用独立的 Edge 窗口打开游戏，避免 Edge 的提权实例提示，也避免系统关联启动失败。
 
 可选环境变量：`JIANGSHI_PORT` 修改端口；`JIANGSHI_DATA_DIR` 指定存档目录；`JIANGSHI_HOME` 指定运行文件目录；启动参数 `--no-browser` 可跳过自动打开浏览器。
 
