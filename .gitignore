@@ -12,3 +12,6 @@ node_modules/
 *.key
 secrets.json
 npc-overrides.json
+dist/
+launcher/.build/
+JiangshiGameData/
