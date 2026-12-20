@@ -165,6 +165,31 @@ scope, text_hash, provider, model, text, dimension, vector, indexed_at
 - `state.promises`：`{ id, title, npcId, dueDay, note, done, createdAt, completedAt }`。`dueDay` 是相对开局的第几天；对话中的明确承诺会自动记录，NPC 提示词会看到尚未完成且关联自己的约定。
 - 两套数据都只在状态层，不写入 NPC 的 `privateSecret` 或剧情线内容。
 
+## 消息撤回（`chat-undo.json`）
+
+`chat` 成功后会写入当前存档目录的 `chat-undo.json`，记录：
+
+```
+npcId, at, playerMessageId, messageIds, turnEventIds,
+stateBefore, npcStateBefore, afterFingerprint
+```
+
+`lastChat` 在 `getGameState()` 中暴露 `npcId`、`playerMessageId` 与 `recallable`。撤回时会校验当前 `state`、全部 NPC 状态、消息/回合事件/账本/事件日志的最大 ID 与已触发事件是否仍与 `afterFingerprint` 一致；一致才删除本次消息与回合事件、恢复 NPC 状态和 `stateBefore`，并清除撤回记录。只要之后发生了送礼、移动、工作、约定、推进时间等其它行动，撤回就会被拒绝，只能使用存档时间点恢复。`chat-undo.json` 不会进入存档导出文件。
+
+## 存档导入导出
+
+导出接口 `GET /api/saves/export?saveId=...` 返回一个 JSON 文件：
+
+```
+{ format: "jiangshi-save", version: 1, game: "jiangshi", exportedAt,
+  save: { id, name, playerName, turn, time, createdAt, updatedAt },
+  files: [{ path, data }] }
+```
+
+`files` 中的 `data` 是 base64；只允许 `meta.json`、`world.sqlite`、`npcs/<id>.sqlite|md` 和 `stories/<id>.md`。导入接口 `POST /api/saves/import` 会校验路径与文件结构，创建新的 save id，清空父分支关系并命名为「原名（导入）」，不会覆盖现有存档。导入不会包含全局角色覆盖或 `chat-undo.json`。
+
+API：`POST /api/chat/recall`、`GET /api/saves/export`、`POST /api/saves/import`。
+
 ## 关键约束
 
 - 不要把真实 API Key 写进任何文件。

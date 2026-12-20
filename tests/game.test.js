@@ -501,3 +501,74 @@ test('expanded profile and overrides are included in the next NPC prompt', () =>
     closeQuietly(store);
   }
 });
+
+test('the last chat can be recalled with its message, promise, and relation changes', async () => {
+  const { store, engine } = createGame('wensheng');
+  try {
+    const npc = engine.getGameState().presentNpcs[0];
+    const beforeState = structuredClone(store.getState());
+    const beforeNpc = structuredClone(store.getNpcState(npc.id));
+    const beforeMessages = store.getMessages(100).length;
+
+    const result = await engine.chat({
+      npcId: npc.id,
+      text: '我明天会给你带一盒点心。',
+      aiSettings: { enabled: false },
+    });
+    assert.equal(result.autoPromise?.npcId, npc.id);
+    assert.ok(store.getMessages(100).length > beforeMessages);
+    assert.equal(engine.getGameState().lastChat?.recallable, true);
+
+    const recalled = engine.recallLastChat();
+    assert.equal(recalled.recalled, true);
+    assert.equal(store.getMessages(100).length, beforeMessages);
+    assert.deepEqual(store.getState(), beforeState);
+    assert.deepEqual(store.getNpcState(npc.id), beforeNpc);
+    assert.equal(engine.getGameState().lastChat, null);
+    assert.equal(store.getChatUndo(), null);
+  } finally {
+    closeQuietly(store);
+  }
+});
+
+test('chat recall is refused after another action and save import creates a new save', async () => {
+  const { store, engine } = createGame('wensheng');
+  let importedId = null;
+  try {
+    const npc = engine.getGameState().presentNpcs[0];
+    await engine.chat({
+      npcId: npc.id,
+      text: '今天的天气很好。',
+      aiSettings: { enabled: false },
+    });
+    engine.travel({ locationId: 'art_museum' });
+    assert.equal(engine.getGameState().lastChat?.recallable, false);
+    assert.throws(() => engine.recallLastChat(), /之后还有其他行动/);
+
+    const bundle = SaveStore.exportSave(store.id);
+    const exportedName = store.getMeta().name;
+    assert.equal(bundle.format, 'jiangshi-save');
+    assert.ok(bundle.files.some((file) => file.path === 'world.sqlite'));
+    assert.ok(bundle.files.some((file) => file.path === 'meta.json'));
+    assert.ok(bundle.files.every((file) => file.path !== 'chat-undo.json'));
+
+    const imported = SaveStore.importSave(bundle);
+    importedId = imported.id;
+    assert.notEqual(imported.id, store.id);
+    const unsafe = structuredClone(bundle);
+    unsafe.files.push({ path: '../escape.sqlite', data: '' });
+    assert.throws(() => SaveStore.importSave(unsafe), /不支持的路径/);
+    const copy = new SaveStore(imported.id);
+    try {
+      assert.deepEqual(copy.getState(), store.getState());
+      assert.equal(copy.getMeta().name, `${exportedName}（导入）`);
+      assert.equal(copy.getMeta().parentSaveId, null);
+    } finally {
+      copy.close();
+    }
+  } finally {
+    closeQuietly(store);
+    if (importedId) fs.rmSync(SaveStore.getSaveDir(importedId), { recursive: true, force: true });
+    SaveStore.setActiveId(store.id);
+  }
+});

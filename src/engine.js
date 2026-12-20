@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   DEFAULT_EMBEDDING_SETTINGS,
   DEFAULT_MODEL_SLOTS,
@@ -294,6 +295,15 @@ export class GameEngine {
     const day = dayIndex(now, WORLD.startDate);
     const weather = this.getWeatherForDay(day);
     const festival = this.getFestivalForDay(day);
+    const undo = this.store.getChatUndo();
+    const lastChat = undo
+      ? {
+          npcId: undo.npcId || null,
+          at: undo.at || null,
+          playerMessageId: undo.playerMessageId || null,
+          recallable: this.chatFingerprint(npcStates) === undo.afterFingerprint,
+        }
+      : null;
     return {
       hasSave: true,
       save: {
@@ -332,6 +342,7 @@ export class GameEngine {
       presentNpcs,
       storylines,
       messages: this.store.getMessages(100),
+      lastChat,
       ledger: this.store.getLedger(30),
       playerKnowledge: this.store.getPlayerKnowledge(),
       recentEvents: this.store.getRecentEvents(30),
@@ -355,6 +366,19 @@ export class GameEngine {
       advanceOptions: WORLD.advanceOptions,
       saves: this.store.constructor.listSaves(),
     };
+  }
+
+  chatFingerprint(npcStates = null) {
+    const payload = {
+      state: this.store.getState(),
+      npcStates: npcStates || this.store.getAllNpcStates(),
+      messageId: this.store.getMaxMessageId(),
+      turnEventId: this.store.getMaxTurnEventId(),
+      ledgerId: this.store.getMaxLedgerId(),
+      eventLogId: this.store.getMaxEventLogId(),
+      firedEvents: this.store.getFiredEventIds(),
+    };
+    return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
   }
 
   initNewGame({
@@ -597,10 +621,13 @@ export class GameEngine {
   async chat({ npcId, text, aiSettings = {} }) {
     const state = this.requireState();
     const { npc, value } = this.chatInput(npcId, text, state);
+    const stateBefore = structuredClone(state);
+    const npcStateBefore = structuredClone(this.store.getNpcState(npcId) || {});
+    const beforeMessageId = this.store.getMaxMessageId();
     const count = Number(state.interactionCounts?.[npcId] || 0) + 1;
     state.interactionCounts = { ...(state.interactionCounts || {}), [npcId]: count };
     const effective = count <= WORLD.softCapPerNpc;
-    let npcState = this.store.getNpcState(npcId) || {};
+    let npcState = structuredClone(npcStateBefore);
     let delta = { affinity: 0, trust: 0, tension: 0 };
     if (effective) {
       delta = this.computeChatDelta(value, npcState);
@@ -658,7 +685,7 @@ export class GameEngine {
         .map((promise) => ({ title: promise.title, dueDay: promise.dueDay })),
     });
 
-    this.store.addMessage({
+    const playerMessageId = this.store.addMessage({
       atTime: state.time,
       kind: 'player',
       speaker: state.playerName,
@@ -672,29 +699,41 @@ export class GameEngine {
       npcId,
       text: result.reply,
     });
-    this.store.addTurnEvent({
+    const turnEventIds = [];
+    turnEventIds.push(this.store.addTurnEvent({
       turn: state.turn,
       atTime: state.time,
       npcId,
       kind: 'chat',
       text: `玩家说：“${truncate(value, 120)}”；${npc.name}回应：“${truncate(result.reply, 150)}”`,
       location: state.location,
-    });
+    }));
     for (const other of this.availableNpcsAt(state.location, state.time)) {
       if (other.id === npcId) continue;
-      this.store.addTurnEvent({
+      turnEventIds.push(this.store.addTurnEvent({
         turn: state.turn,
         atTime: state.time,
         npcId: other.id,
         kind: 'scene',
         text: `在${LOCATION_BY_ID.get(state.location)?.name || '现场'}，你看到玩家与${npc.name}交谈。`,
         location: state.location,
-      });
+      }));
     }
     state.turnActivity = true;
     this.store.setState(state);
     const autoPromise = this.detectPromise(value, npc, state);
     const rumor = this.detectRumor(value, npc, state);
+    const messageIds = this.store.getMessageIdsAfter(beforeMessageId);
+    this.store.setChatUndo({
+      npcId,
+      at: state.time,
+      playerMessageId,
+      messageIds,
+      turnEventIds,
+      stateBefore,
+      npcStateBefore,
+      afterFingerprint: this.chatFingerprint(),
+    });
     return {
       reply: result.reply,
       offline: result.offline,
@@ -708,6 +747,27 @@ export class GameEngine {
       memoryRecall,
       autoPromise,
       rumor,
+    };
+  }
+
+  recallLastChat() {
+    const undo = this.store.getChatUndo();
+    if (!undo) throw new GameError('没有可撤回的消息。', 409);
+    if (this.chatFingerprint() !== undo.afterFingerprint) {
+      throw new GameError('这条消息之后还有其他行动，无法撤回；可以使用存档里的时间点恢复。', 409);
+    }
+    const messageIds = Array.isArray(undo.messageIds) ? undo.messageIds : [];
+    const turnEventIds = Array.isArray(undo.turnEventIds) ? undo.turnEventIds : [];
+    this.store.deleteMessages(messageIds);
+    this.store.deleteTurnEvents(turnEventIds);
+    this.store.setNpcState(undo.npcId, undo.npcStateBefore);
+    this.store.setState(undo.stateBefore);
+    this.store.clearChatUndo();
+    return {
+      recalled: true,
+      npcId: undo.npcId,
+      at: undo.at || null,
+      messages: messageIds.length,
     };
   }
 

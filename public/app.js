@@ -179,6 +179,11 @@ function bindStaticEvents() {
   $('#btn-settings').addEventListener('click', openSettings);
   $('#btn-freeplay').addEventListener('click', doFreePlay);
   $('#send-btn').addEventListener('click', sendMessage);
+  $('#messages')?.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('[data-recall-chat]')) {
+      recallChat();
+    }
+  });
   $('#chat-input').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -399,9 +404,13 @@ function messageHtml(message) {
     return `<div class="msg-event">${escapeHtml(message.text)}</div>`;
   }
   const isPlayer = message.kind === 'player';
+  const canRecall =
+    isPlayer &&
+    game?.lastChat?.recallable &&
+    Number(game.lastChat.playerMessageId) === Number(message.id);
   return `
     <div class="msg-row ${isPlayer ? 'player' : 'npc'}">
-      <div class="msg-meta">${escapeHtml(isPlayer ? '你' : message.speaker || '')}</div>
+      <div class="msg-meta">${escapeHtml(isPlayer ? '你' : message.speaker || '')}${canRecall ? '<button class="msg-recall" type="button" data-recall-chat="1">撤回</button>' : ''}</div>
       <div class="msg-bubble">${escapeHtml(message.text)}</div>
     </div>
   `;
@@ -551,6 +560,22 @@ async function sendMessage() {
     busy = false;
     render();
     input.focus();
+  }
+}
+
+async function recallChat() {
+  if (busy || !game?.lastChat?.recallable) return;
+  if (!window.confirm('撤回这条消息？将同时撤销对方的回复和这次互动带来的变化。')) return;
+  busy = true;
+  try {
+    const data = await api('/api/chat/recall', { method: 'POST' });
+    setGameState(data.state);
+    toast('消息已撤回。');
+  } catch (error) {
+    toast(`撤回失败：${error.message}`);
+  } finally {
+    busy = false;
+    render();
   }
 }
 
@@ -908,10 +933,6 @@ async function doFreePlay() {
 }
 
 async function openSaves() {
-  if (!game) {
-    toast('还没有存档。');
-    return;
-  }
   try {
     savesData = await api('/api/saves');
     renderSavesModal();
@@ -928,6 +949,11 @@ function renderSavesModal() {
   const checkpoints = data.checkpoints || [];
   host.innerHTML = `
     <div class="section-title">存档 <small>当前：${escapeHtml(data.activeSaveId || '无')}</small></div>
+    <div class="save-toolbar">
+      <button class="ghost-btn" id="save-import-btn" type="button">导入存档</button>
+      <input type="file" id="save-import-file" accept=".json,application/json" style="display:none" />
+      <span class="save-hint">导入会创建新的存档，不会覆盖现有存档。</span>
+    </div>
     ${saves.length ? saves.map(saveCard).join('') : '<div class="empty-state"><p>还没有存档。</p></div>'}
     <div class="settings-section">
       <div class="section-title">时间点 <small>${checkpoints.length} 个</small></div>
@@ -942,6 +968,17 @@ function renderSavesModal() {
   });
   host.querySelectorAll('[data-restore]').forEach((button) => {
     button.addEventListener('click', () => restoreCheckpoint(button.dataset.restore));
+  });
+  host.querySelectorAll('[data-export-save]').forEach((button) => {
+    button.addEventListener('click', () => exportSave(button.dataset.exportSave));
+  });
+  const importButton = host.querySelector('#save-import-btn');
+  const importInput = host.querySelector('#save-import-file');
+  importButton?.addEventListener('click', () => importInput?.click());
+  importInput?.addEventListener('change', (event) => {
+    const file = event.target.files?.[0];
+    if (file) importSaveFile(file);
+    event.target.value = '';
   });
 }
 
@@ -959,9 +996,60 @@ function saveCard(save) {
       <div class="save-actions">
         ${active ? '' : `<button class="ghost-btn" data-load-save="${escapeHtml(save.id)}">载入</button>`}
         <button class="ghost-btn" data-branch-save="${escapeHtml(save.id)}">以此创建分支</button>
+        <button class="ghost-btn" data-export-save="${escapeHtml(save.id)}">导出</button>
       </div>
     </div>
   `;
+}
+
+async function exportSave(saveId) {
+  if (busy) return;
+  const save = savesData?.saves?.find((item) => item.id === saveId);
+  busy = true;
+  try {
+    const response = await fetch(`/api/saves/export?saveId=${encodeURIComponent(saveId)}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `导出失败（${response.status}）`);
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeName = String(save?.name || saveId).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+    link.href = url;
+    link.download = `JiangshiSave-${safeName}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast('存档已导出。');
+  } catch (error) {
+    toast(`导出失败：${error.message}`);
+  } finally {
+    busy = false;
+  }
+}
+
+async function importSaveFile(file) {
+  if (busy) return;
+  busy = true;
+  try {
+    const text = await file.text();
+    let bundle;
+    try {
+      bundle = JSON.parse(text);
+    } catch {
+      throw new Error('文件不是有效的 JSON 存档。');
+    }
+    const data = await api('/api/saves/import', { method: 'POST', body: { bundle } });
+    setGameState(data);
+    autoSelectPresent();
+    closeModal('modal-saves');
+    toast('存档已导入并载入。');
+  } catch (error) {
+    toast(`导入失败：${error.message}`);
+  } finally {
+    busy = false;
+    if (game) render();
+  }
 }
 
 function checkpointCard(checkpoint) {

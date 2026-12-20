@@ -128,6 +128,29 @@ function newSaveId() {
   return `save-${stamp}-${crypto.randomBytes(2).toString('hex')}`;
 }
 
+function saveEntryPath(value) {
+  const rel = String(value || '').replace(/\\/g, '/');
+  if (!rel || rel.startsWith('/') || rel.split('/').includes('..')) return null;
+  if (rel === 'meta.json' || rel === 'world.sqlite') return rel;
+  if (/^npcs\/[A-Za-z0-9_-]+\.(sqlite|md)$/.test(rel)) return rel;
+  if (/^stories\/[A-Za-z0-9_-]+\.md$/.test(rel)) return rel;
+  return null;
+}
+
+function listSaveFiles(dir, root = dir) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...listSaveFiles(full, root));
+    } else if (entry.isFile()) {
+      const rel = path.relative(root, full).split(path.sep).join('/');
+      if (saveEntryPath(rel)) files.push({ rel, full });
+    }
+  }
+  return files;
+}
+
 function defaultNpcState(npc) {
   return {
     affinity: 0,
@@ -235,6 +258,108 @@ export class SaveStore {
         };
       })
       .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  }
+
+  static exportSave(saveId) {
+    const dir = path.join(SAVES_DIR, saveId);
+    const meta = readJson(path.join(dir, 'meta.json'), null);
+    if (!meta) throw new Error(`存档不存在：${saveId}`);
+    const files = listSaveFiles(dir)
+      .sort((a, b) => a.rel.localeCompare(b.rel))
+      .map(({ rel, full }) => ({
+        path: rel,
+        data: fs.readFileSync(full).toString('base64'),
+      }));
+    return {
+      format: 'jiangshi-save',
+      version: 1,
+      game: 'jiangshi',
+      exportedAt: nowIso(),
+      save: {
+        id: saveId,
+        name: meta.name || '',
+        playerName: meta.playerName || '',
+        turn: meta.turn ?? 0,
+        time: meta.time || null,
+        createdAt: meta.createdAt || null,
+        updatedAt: meta.updatedAt || null,
+      },
+      files,
+    };
+  }
+
+  static importSave(bundle) {
+    if (
+      !bundle ||
+      bundle.format !== 'jiangshi-save' ||
+      Number(bundle.version) !== 1 ||
+      !Array.isArray(bundle.files)
+    ) {
+      throw new Error('不是有效的江市存档文件。');
+    }
+    if (!bundle.files.length || bundle.files.length > 500) {
+      throw new Error('存档文件内容数量异常。');
+    }
+
+    const entries = [];
+    const seen = new Set();
+    let totalBytes = 0;
+    for (const file of bundle.files) {
+      const rel = saveEntryPath(file?.path);
+      if (!rel) throw new Error(`存档包含不支持的路径：${file?.path || '空'}`);
+      if (seen.has(rel)) throw new Error(`存档包含重复路径：${rel}`);
+      seen.add(rel);
+      if (typeof file.data !== 'string') throw new Error(`存档条目缺少数据：${rel}`);
+      const buffer = Buffer.from(file.data, 'base64');
+      totalBytes += buffer.length;
+      if (totalBytes > 300 * 1024 * 1024) throw new Error('存档文件过大。');
+      entries.push({ rel, buffer });
+    }
+    if (!entries.some((entry) => entry.rel === 'meta.json') ||
+        !entries.some((entry) => entry.rel === 'world.sqlite')) {
+      throw new Error('存档缺少 meta.json 或 world.sqlite。');
+    }
+
+    const id = newSaveId();
+    const dest = path.join(SAVES_DIR, id);
+    ensureDir(dest);
+    try {
+      for (const entry of entries) {
+        const target = path.resolve(dest, entry.rel);
+        if (!target.startsWith(dest + path.sep)) throw new Error('存档路径非法。');
+        ensureDir(path.dirname(target));
+        fs.writeFileSync(target, entry.buffer);
+      }
+
+      const originalMeta = readJson(path.join(dest, 'meta.json'), {});
+      const oldName = String(bundle.save?.name || originalMeta.name || '江市').trim().slice(0, 80) || '江市';
+      const now = nowIso();
+      const meta = {
+        ...originalMeta,
+        id,
+        name: oldName.endsWith('（导入）') ? oldName : `${oldName}（导入）`,
+        parentSaveId: null,
+        createdAt: originalMeta.createdAt || bundle.save?.createdAt || now,
+        updatedAt: now,
+        importedAt: now,
+      };
+      writeJson(path.join(dest, 'meta.json'), meta);
+
+      // Validate the database before making the imported save active.
+      const check = new SaveStore(id);
+      let importedState;
+      try {
+        importedState = check.getState();
+      } finally {
+        check.close();
+      }
+      if (!importedState?.time) throw new Error('存档数据库没有游戏状态。');
+      SaveStore.setActiveId(id);
+      return { id, meta };
+    } catch (error) {
+      fs.rmSync(dest, { recursive: true, force: true });
+      throw error;
+    }
   }
 
   static branch(saveId, name = '') {
@@ -393,11 +518,12 @@ export class SaveStore {
   }
 
   addMessage({ atTime, kind, speaker = null, npcId = null, text }) {
-    this.db
+    const result = this.db
       .prepare(
         'INSERT INTO messages(at_time, kind, speaker, npc_id, text) VALUES(?, ?, ?, ?, ?)',
       )
       .run(atTime, kind, speaker, npcId, String(text || ''));
+    return Number(result.lastInsertRowid);
   }
 
   getMessages(limit = 80) {
@@ -416,11 +542,62 @@ export class SaveStore {
   }
 
   addTurnEvent({ turn, atTime, npcId, kind = 'chat', text, location = null }) {
-    this.db
+    const result = this.db
       .prepare(
         'INSERT INTO turn_events(turn, at_time, npc_id, kind, text, location) VALUES(?, ?, ?, ?, ?, ?)',
       )
       .run(turn, atTime, npcId, kind, String(text || ''), location);
+    return Number(result.lastInsertRowid);
+  }
+
+  getMaxMessageId() {
+    return Number(this.db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM messages').get()?.maxId || 0);
+  }
+
+  getMessageIdsAfter(id) {
+    return this.db
+      .prepare('SELECT id FROM messages WHERE id > ? ORDER BY id')
+      .all(Number(id) || 0)
+      .map((row) => Number(row.id));
+  }
+
+  deleteMessages(ids = []) {
+    const list = [...new Set((ids || []).map(Number).filter((id) => Number.isFinite(id) && id > 0))];
+    if (!list.length) return 0;
+    const placeholders = list.map(() => '?').join(',');
+    return this.db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).run(...list).changes || 0;
+  }
+
+  getMaxTurnEventId() {
+    return Number(this.db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM turn_events').get()?.maxId || 0);
+  }
+
+  deleteTurnEvents(ids = []) {
+    const list = [...new Set((ids || []).map(Number).filter((id) => Number.isFinite(id) && id > 0))];
+    if (!list.length) return 0;
+    const placeholders = list.map(() => '?').join(',');
+    return this.db.prepare(`DELETE FROM turn_events WHERE id IN (${placeholders})`).run(...list).changes || 0;
+  }
+
+  getMaxLedgerId() {
+    return Number(this.db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM ledger').get()?.maxId || 0);
+  }
+
+  getMaxEventLogId() {
+    return Number(this.db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM events').get()?.maxId || 0);
+  }
+
+  getChatUndo() {
+    return readJson(path.join(this.dir, 'chat-undo.json'), null);
+  }
+
+  setChatUndo(record) {
+    writeJson(path.join(this.dir, 'chat-undo.json'), record);
+    return record;
+  }
+
+  clearChatUndo() {
+    fs.rmSync(path.join(this.dir, 'chat-undo.json'), { force: true });
   }
 
   getTurnEvents(turn) {

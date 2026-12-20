@@ -540,6 +540,20 @@ small {
   margin-bottom: 3px;
 }
 
+.msg-recall {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gold);
+  font-size: 12px;
+  line-height: inherit;
+}
+
+.msg-recall:hover {
+  text-decoration: underline;
+}
+
 .msg-bubble {
   padding: 11px 14px;
   border-radius: 16px;
@@ -1140,6 +1154,19 @@ small {
   border-radius: 12px;
   background: rgba(255, 253, 252, 0.55);
   margin-bottom: 9px;
+}
+
+.save-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.save-hint {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .save-item.active {

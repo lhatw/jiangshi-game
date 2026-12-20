@@ -44,12 +44,12 @@ function json(res, status, payload) {
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, limit = 2_000_000) {
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
-      if (data.length > 2_000_000) {
+      if (data.length > limit) {
         reject(new GameError('请求体过大。', 413));
         req.destroy();
       }
@@ -136,6 +136,29 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (method === 'GET' && pathname === '/api/saves/export') {
+    const saveId = String(url.searchParams.get('saveId') || '');
+    if (!saveId || !fs.existsSync(path.join(SaveStore.getSaveDir(saveId), 'meta.json'))) {
+      throw new GameError('存档不存在。', 404);
+    }
+    const wasActive = SaveStore.getActiveId() === saveId;
+    if (wasActive) closeRuntime();
+    let bundle;
+    try {
+      bundle = SaveStore.exportSave(saveId);
+    } finally {
+      if (wasActive) loadRuntime(saveId);
+    }
+    return json(res, 200, bundle);
+  }
+
+  if (method === 'POST' && pathname === '/api/saves/import') {
+    const body = await readBody(req, 200 * 1024 * 1024);
+    const result = SaveStore.importSave(body.bundle || body);
+    loadRuntime(result.id);
+    return json(res, 200, engine.getGameState());
+  }
+
   if (method === 'POST' && pathname === '/api/new') {
     const body = await readBody(req);
     closeRuntime();
@@ -173,6 +196,12 @@ async function handleApi(req, res, url) {
       aiSettings: body.aiSettings || {},
     });
     return json(res, 200, { state: e.getGameState(), chat: result });
+  }
+
+  if (method === 'POST' && pathname === '/api/chat/recall') {
+    const e = requireEngine();
+    const result = e.recallLastChat();
+    return json(res, 200, { ...result, state: e.getGameState() });
   }
 
   if (method === 'POST' && pathname === '/api/gift') {
